@@ -19,6 +19,33 @@ const PROGRESS_SMOOTHING = 2
 const PROGRESS_EASING = 'easeInOutQuint'
 
 /**
+ * `volumeSmoothing` (and the volume history below) are expressed in FRAMES AT
+ * 60FPS, which is how callers and the energy scale in index.js tune them. They
+ * are converted to a duration so the smoothing window is the same length of
+ * time on every display. Counting raw frames made the window 2.4x shorter at
+ * 144Hz (and 4x shorter at 240Hz), so high-refresh displays were far jerkier.
+ */
+const SMOOTHING_FRAME_MS = 1000 / 60
+/** How much volume history (in 60fps frames) the min/average range is taken from. */
+const VOLUME_HISTORY_FRAMES = 400
+
+/**
+ * Drop samples older than `cutoff` from the END of a newest-first sample list,
+ * always keeping the newest sample.
+ * @param {{ time: number, value: number }[]} samples - newest first
+ * @param {number} cutoff - timestamp; samples at or before it are dropped
+ */
+function trimSamples (samples, cutoff) {
+  while (samples.length > 1 && samples[samples.length - 1].time <= cutoff) {
+    samples.pop()
+  }
+}
+
+function averageOf (samples) {
+  return samples.reduce((sum, sample) => sum + sample.value, 0) / samples.length
+}
+
+/**
  * @class Sync
  *
  * Creates an interface for analyzing a playing Spotify track in real time.
@@ -35,6 +62,9 @@ export default class Sync {
     this.navigateHome = typeof navigateHome === 'function'
       ? navigateHome
       : (() => { if (typeof window !== 'undefined' && window.location) window.location.href = '/' })
+
+    /** Smoothed, normalized volume read by visualizers; updated every tick(). */
+    this.volume = 0
 
     this.state = Observe({
       api: {
@@ -370,34 +400,35 @@ export default class Sync {
     const volume = this.getVolume()
     const queues = this.state.queues
 
-    /** Add volume value to the beginning of the volume queue. */
-    queues.volume.unshift(volume)
-
-    /** If the queue is larger than 400 values, remove the last value. */
-    if (queues.volume.length > 400) {
-      queues.volume.pop()
-    }
-
-    /** Add volume value to the beginning of the beat queue. */
-    queues.beat.unshift(volume)
-
-    /** If the queue is larger than our defined smoothing value, remove the last value. */
-    if (queues.beat.length > this.state.volumeSmoothing) {
-      queues.beat.pop()
-    }
-
-    function average (arr) {
-      return arr.reduce((a, b) => (a + b)) / arr.length
-    }
+    /**
+     * Record the sample (newest first) in both queues. Samples are timestamped
+     * and trimmed by AGE rather than count, so the smoothing window lasts the
+     * same amount of time regardless of the display's refresh rate.
+     */
+    const sample = { time: now, value: volume }
+    queues.volume.unshift(sample)
+    queues.beat.unshift(sample)
+    trimSamples(queues.volume, now - (VOLUME_HISTORY_FRAMES * SMOOTHING_FRAME_MS))
+    trimSamples(queues.beat, now - (this.state.volumeSmoothing * SMOOTHING_FRAME_MS))
 
     /** Scale volume (dB) to a linear range using the minimum and average values of the volume queue. */
     const sizeScale = scaleLog()
-      .domain([min(queues.volume), average(queues.volume)])
+      .domain([min(queues.volume, d => d.value), averageOf(queues.volume)])
       .range([0, 1])
 
     /** Average the beat queue, then pass it to our size scale. */
-    const beat = average(queues.beat)
-    this.volume = sizeScale(beat)
+    const scaled = sizeScale(averageOf(queues.beat))
+
+    /**
+     * getVolume() returns 0 once playback passes the final segment (it has no
+     * successor to ramp toward), and the log scale maps 0 to NaN. Hold the last
+     * good value rather than feeding NaN to the canvas. (A window reduced to a
+     * single sample is NOT a problem: d3 maps a degenerate domain to the range
+     * midpoint, so it stays finite.)
+     */
+    if (Number.isFinite(scaled)) {
+      this.volume = scaled
+    }
   }
 
   buildStaticIntervals () {
