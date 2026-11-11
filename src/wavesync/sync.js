@@ -8,6 +8,17 @@ import { min } from 'd3-array'
 import ease from '../util/easing'
 
 /**
+ * Blend factor passed to ease() for every interval's progress value. 0 uses the
+ * raw easeInOutQuint curve, which sits nearly still at the start/end of an
+ * interval and snaps through the middle (reads as jerky when it drives a beat
+ * pulse). Higher values blend the curve toward linear: the result is
+ * (eased + n * linear) / (n + 1). Tune this to taste.
+ */
+const PROGRESS_SMOOTHING = 2
+/** Easing curve applied to every interval's progress (see util/easing). */
+const PROGRESS_EASING = 'easeInOutQuint'
+
+/**
  * @class Sync
  *
  * Creates an interface for analyzing a playing Spotify track in real time.
@@ -255,11 +266,14 @@ export default class Sync {
    */
   setActiveIntervals () {
     const determineInterval = (type) => {
+      // NOTE: the lower bound is inclusive. With a strict `<`, a progress value
+      // landing exactly on an interval's start matches no interval and falls
+      // through to the LAST one, flashing the visualizer to the end of the track.
       const analysis = this.state.trackAnalysis[type]
       const progress = this.state.trackProgress
       for (let i = 0; i < analysis.length; i++) {
         if (i === (analysis.length - 1)) return i
-        if (analysis[i].start < progress && progress < analysis[i + 1].start) return i
+        if (analysis[i].start <= progress && progress < analysis[i + 1].start) return i
       }
     }
 
@@ -272,7 +286,7 @@ export default class Sync {
       const { start, duration } = this.state.activeIntervals[type]
       const elapsed = this.state.trackProgress - start
       this.state.activeIntervals[type].elapsed = elapsed
-      this.state.activeIntervals[type].progress = ease(elapsed / duration)
+      this.state.activeIntervals[type].progress = ease(elapsed / duration, PROGRESS_EASING, PROGRESS_SMOOTHING)
     })
   }
 

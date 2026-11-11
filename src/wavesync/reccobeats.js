@@ -150,6 +150,13 @@ function clamp (value, min, max) {
  * aggregate loudness with an amplitude scaled by energy so getVolume() produces
  * motion that tracks the song's intensity.
  *
+ * NOTE: segments are deliberately half-beat length with irregular peaks. The
+ * Sync_Engine averages volume over a window of frames and normalizes it against
+ * its recent min/average, which acts as a low-pass filter: fast, stationary
+ * pulses are flattened to a steady volume, whereas slow components (a drifting
+ * baseline, or beat/bar-length pulses) pass through and get amplified, making
+ * the animation lurch. Measured with a frame-by-frame simulation of tick().
+ *
  * @param {object} features - ReccoBeats audio features
  * @param {number} durationMs - track duration in milliseconds
  * @returns {{ tatums: object[], segments: object[], beats: object[], bars: object[], sections: object[] }}
