@@ -22,3 +22,5 @@ yarn-error.log*
 
 dist
 dist/*
+.kiro/hooks/
+.kiro/hooks/*
